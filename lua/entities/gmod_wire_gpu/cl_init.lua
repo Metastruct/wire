@@ -1,6 +1,7 @@
 include("cl_gpuvm.lua")
 include("shared.lua")
 
+DEFINE_BASECLASS("base_wire_entity")
 local Monitors = {}
 local MonitorLookup = {}
 local HUDLookup = {}
@@ -134,6 +135,7 @@ function ENT:OnRemove()
   GPULib.ClientCacheCallback(self,nil)
   self.GPU:Finalize()
   if self.SpriteGPU then self.SpriteGPU:Finalize() end
+  BaseClass.OnRemove(self)
 end
 
 
@@ -335,8 +337,8 @@ function ENT:RenderMisc(pos, ang, resolution, aspect, monitor)
   local ply = LocalPlayer()
   local trace = ply:GetEyeTraceNoCursor()
   if (trace.Entity and trace.Entity:IsValid() and trace.Entity == self) then
-    local dist = trace.Normal:Dot(trace.HitNormal)*trace.Fraction*(-16384)
-    dist = math.max(dist, trace.Fraction*16384-self:BoundingRadius())
+    local dist = trace.Normal:Dot(trace.HitNormal)*trace.Fraction*(-32768)
+    dist = math.max(dist, trace.Fraction*32768-self:BoundingRadius())
 
     if (dist < 256) then
       local pos = WorldToLocal( trace.HitPos, Angle(), pos, ang )

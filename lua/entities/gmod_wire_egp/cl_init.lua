@@ -1,5 +1,6 @@
 include('shared.lua')
 
+DEFINE_BASECLASS("base_wire_entity")
 ENT.gmod_wire_egp = true
 
 function ENT:Initialize()
@@ -48,5 +49,6 @@ function ENT:Draw(flags)
 end
 
 function ENT:OnRemove()
-	self.GPU:Finalize()
+	if self.GPU then self.GPU:Finalize() end
+	BaseClass.OnRemove(self)
 end
