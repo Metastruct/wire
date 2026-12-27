@@ -3,6 +3,13 @@ AddCSLuaFile("shared.lua")
 include("shared.lua")
 
 DEFINE_BASECLASS( "base_wire_entity" )
+
+-- Clients only redraw the segments within 512 units, so the memory is only sent to players near the screen.
+-- They get all of it when they come near, and only the changes after that.
+local VIEWER_ENTER_DISTANCE = 1024 ^ 2
+local VIEWER_LEAVE_DISTANCE = 1536 ^ 2
+local VIEWER_INTERVAL = 0.25
+
 ENT.WireDebugName = "MultiSegmentLcdScreen"
 
 
@@ -43,6 +50,39 @@ function ENT:Initialize()
 	
 	self.Memory = {}
 	self.Cache = GPUCacheManager(self,true)
+	self.Viewers = {}
+	self.NextViewerUpdate = 0
+end
+
+local function makeFilter(players)
+	local filter = RecipientFilter()
+	for ply in pairs(players) do
+		if ply:IsValid() then filter:AddPlayer(ply) end
+	end
+	return filter
+end
+
+function ENT:UpdateViewers()
+	local pos = self:GetPos()
+	local old, viewers, new = self.Viewers or {}, {}, {}
+	for _, ply in ipairs(player.GetHumans()) do
+		local viewEntity = ply:GetViewEntity()
+		local distance = ply:GetPos():DistToSqr(pos)
+		if viewEntity:IsValid() then distance = math.min(distance, viewEntity:GetPos():DistToSqr(pos)) end
+
+		if distance < (old[ply] and VIEWER_LEAVE_DISTANCE or VIEWER_ENTER_DISTANCE) then
+			viewers[ply] = true
+			if not old[ply] then new[ply] = true end
+		end
+	end
+	self.Viewers = viewers
+
+	if next(new) then
+		for address, value in SortedPairs(self.Memory) do
+			self.Cache:Write(address, value)
+		end
+		self.Cache:Flush(makeFilter(new))
+	end
 end
 
 function ENT:SendSerializedTree(ply)
@@ -73,12 +113,14 @@ end
 
 function ENT:Retransmit(ply)
 	self:SendSerializedTree(ply)
-	
-	self.Cache:Flush()
-	for address,value in pairs(self.Memory) do
-		self.Cache:Write(address,value)
+
+	-- The next Think sends the memory, if they are near
+	if ply and self.Viewers then
+		self.Viewers[ply] = nil
+	else
+		self.Viewers = {}
 	end
-	self.Cache:Flush(ply)
+	self.NextViewerUpdate = 0
 end
 
 function ENT:Setup(IsInteractive, ScreenMaxX, ScreenMaxY,ScreenMinX,ScreenMinY, Bgred,Bggreen,Bgblue,Bgalpha,Fgred,Fggreen,Fgblue,Fgalpha,XorMask)
@@ -110,6 +152,7 @@ function ENT:WriteCell(Address, value)
 	Address = math.floor(Address)
 	if Address < 0 then return false end
 
+	if self.Memory[Address] == value then return true end
 	self.Memory[Address] = value
 	self.Cache:Write(Address, value)
 	return true
@@ -120,7 +163,17 @@ function ENT:TriggerInput(iname, value)
 end
 
 function ENT:Think()
-	self.Cache:Flush()
+	if self.Viewers and next(self.Viewers) then
+		if #self.Cache.Cache > 0 then self.Cache:Flush(makeFilter(self.Viewers)) end
+	else
+		self.Cache:Reset()
+	end
+
+	if CurTime() >= (self.NextViewerUpdate or 0) then
+		self.NextViewerUpdate = CurTime() + VIEWER_INTERVAL
+		self:UpdateViewers()
+	end
+
 	self:NextThink(CurTime()+0.01)
 	return true
 end
